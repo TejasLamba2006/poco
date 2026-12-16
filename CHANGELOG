@@ -381,6 +381,11 @@ Breaking Changes:
   toString() throws for a malformed nested document read from BSON.
   RegularExpression options are written sorted, and a binary of the old subtype whose inner
   length disagrees with its data is rejected. See the release notes.
+- GH #5760 Poco::AsyncNotificationCenter in NOTIFY and BOTH mode notifies an observer in the order
+  of posting, from one worker at a time (DispatchMode::PARALLEL for parallel calls), passes an
+  exception of a handler to the ErrorHandler and ignores notifications posted after stop().
+  Poco::Net::HTTPObserver has no mutex, and its protected function mutex() is removed. See the
+  release notes.
 
 Security Fixes:
 
@@ -533,6 +538,8 @@ Features:
   Documents write themselves straight into a Poco::BSON::Writer, and OpMsgMessage writes them into
   the message buffer. Document::ownBytes() gives a document its own copy of the bytes of the reply
   it was read from. See the release notes.
+- GH #5760 Poco::AsyncNotificationCenter has observer names, the slowHandler event and
+  observerStatus(); Poco::ErrorHandler::handle() takes a std::exception_ptr.
 
 New Components:
 

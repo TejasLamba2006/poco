@@ -235,6 +235,9 @@ members are removed. The breaking changes below say what to write instead.
     (<*Poco::TransparentStringHash*>). <*Poco::JSON::Object*> has <*find()*>, and it and
     <*Poco::JSON::Array*> have <*mutableValue()*>. The POCO Dynamic Values User Guide
     (Foundation library) describes them; its section Recommendations gives measured advice.
+  - GH #5760 <*Foundation*>: <*AsyncNotificationCenter*> has observer names, the
+    <*slowHandler*> event and <*observerStatus()*>; see its class documentation.
+  - GH #5760 <*Foundation*>: <*ErrorHandler::handle()*> takes a <*std::exception_ptr*>.
 
 !!Breaking Changes
 
@@ -560,6 +563,20 @@ members are removed. The breaking changes below say what to write instead.
   - GH #5939 <*Poco::JSON::PrintHandler*> writes floating-point numbers as <*Stringifier*> does:
     with the fewest digits that read back as the same value, and NaN and infinity as null. The
     precision, flags and locale of the output stream have no effect on them.
+  - GH #5760 <*Poco::AsyncNotificationCenter*> in NOTIFY and BOTH mode notifies an observer in
+    the order of posting, from one worker at a time. Pass <*DispatchMode::PARALLEL*> to the
+    constructor for calls from several workers at once, as before.
+  - GH #5760 <*Poco::AsyncNotificationCenter*> passes an exception of a handler to
+    <*Poco::ErrorHandler*>. In ENQUEUE mode the observers after it missed the notification; in
+    NOTIFY and BOTH mode the exception ended the process.
+  - GH #5760 <*Poco::AsyncNotificationCenter::backlog()*> also counts the notifications pending
+    for the observers; it returned the size of the notification queue only.
+  - GH #5760 <*Poco::AsyncNotificationCenter*> ignores a notification posted after <*stop()*>.
+  - GH #5760 <*Poco::AsyncNotificationCenter*> with 0 workers in NOTIFY or BOTH mode is refused
+    by an assertion; it never delivered a notification.
+  - GH #5760 <*Poco::Net::HTTPObserver*> has no mutex: a center that calls an observer from several
+    threads, with <*DispatchMode::PARALLEL*> or from several posting threads, calls its handler and
+    matcher concurrently. The protected function <*mutex()*> is removed.
 
 !!Bug Fixes and Improvements
 
@@ -591,6 +608,10 @@ members are removed. The breaking changes below say what to write instead.
     <*InvalidArgumentException*>.
   - GH #5751 <*Poco::MongoDB::Document::getInteger()*> throws <*RangeException*> for a double that
     is NaN or outside the range of <*Int64*>.
+  - GH #5760 NOTIFY and BOTH mode of <*Poco::AsyncNotificationCenter*> do not need
+    <*std::jthread*>: the workers are <*Poco::Thread*> objects.
+  - GH #5760 The constructor of <*Poco::AsyncNotificationCenter*> in ENQUEUE and BOTH mode does
+    not wait 20 ms for its thread.
   - GH #5760 <*clear()*> of <*Poco::NotificationQueue*>, <*PriorityNotificationQueue*> and
     <*TimedNotificationQueue*> releases the notifications after it unlocks the queue; a destructor
     of a notification that used the queue deadlocked.
