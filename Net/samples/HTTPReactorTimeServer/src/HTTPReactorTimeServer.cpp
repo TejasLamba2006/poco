@@ -225,6 +225,7 @@ protected:
 			int delay  = config().getInt("HTTPReactorTimeServer.delay", 0);
 			int maxQueued  = config().getInt("HTTPReactorTimeServer.maxQueued", 100);
 			int maxThreads = config().getInt("HTTPReactorTimeServer.maxThreads", 4);
+			int handlerThreads = config().getInt("HTTPReactorTimeServer.handlerThreads", 0);
 			ThreadPool::defaultPool().addCapacity(maxThreads);
 
 			HTTPServerParams* pParams = new HTTPServerParams;
@@ -233,6 +234,7 @@ protected:
 			pParams->setReactorMode(true);
 			pParams->setAcceptorNum(1);
 			pParams->setUseSelfReactor(false);
+			pParams->setHandlerThreads(handlerThreads);
 
 			// set-up a reactor HTTPServer instance
 			Poco::Net::HTTPReactorServer server(port, pParams, new TimeRequestHandlerFactory(format, delay));
