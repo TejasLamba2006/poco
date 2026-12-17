@@ -993,3 +993,9 @@ Bug Fixes and Improvements:
   lost.
 - GH #5760 clear() of Poco::NotificationQueue, PriorityNotificationQueue and TimedNotificationQueue
   releases the notifications after it unlocks the queue.
+- GH #5378 Poco::Net::PollSet on Windows reports a connection reset by the peer as POLL_ERROR, and
+  with poll() on macOS no longer reports a half-closed one so; SocketProactor passes the error of a
+  connection to both pending operations; SocketImpl::sendFile() on a blocking socket throws a
+  TimeoutException when the send timeout ends (not on Windows); on macOS, SocketImpl::shutdown()
+  ends a send of another thread also after the peer has shut down its sending side, and
+  peerAddress() of a socket that has been shut down throws a NetException. See the release notes.

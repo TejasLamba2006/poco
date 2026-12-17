@@ -243,6 +243,9 @@ members are removed. The breaking changes below say what to write instead.
     class documentation.
   - GH #5378 <*Net*>: <*TCPReactorServerConnection*> lends its buffer to another thread with
     <*holdBuffer()*> and <*appendReceivedOrRelease()*>.
+  - GH #5378 <*Net*>: <*SocketImpl::sendFile()*> on a non-blocking socket sends what the socket
+    takes and returns without waiting. A non-blocking secure socket still throws a
+    <*NetException*>.
 
 !!Breaking Changes
 
@@ -627,6 +630,9 @@ members are removed. The breaking changes below say what to write instead.
     Linux, not <*InvalidArgumentException*>, for a socket that has been shut down.
   - GH #5378 <*Poco::Net::SocketImpl::shutdown()*> on macOS ends a send of another thread also
     after the peer has shut down its sending side.
+  - GH #5378 <*Poco::Net::SocketImpl::sendFile()*> on a blocking socket throws
+    <*TimeoutException*> when the send timeout ends, as <*sendBytes()*> does, not
+    <*IOException*>. On Windows the send timeout ends it only for a secure socket.
   - GH #5378 <*Poco::Net::PollSet*> on Windows reports a connection reset by the peer as
     <*POLL_ERROR*>, as on Linux: <*SocketReactor*> sends an <*ErrorNotification*>,
     <*SocketProactor*> completes the pending operations with <*ECONNRESET*>, and
