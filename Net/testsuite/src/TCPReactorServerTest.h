@@ -42,7 +42,6 @@ public:
 	void testSuspendedConnectionReset();
 	void testSuspendedConnectionResetInReactor();
 	void testSuspendedConnectionPendingLimit();
-	void testCanSendPollsAfterBudget();
 	void testHoldAndGiveBackBuffer();
 	void testDiscardLimitAfterResponseFromHolderThread();
 	void testHeldBufferLimitOnAppend();
@@ -71,6 +70,7 @@ public:
 	void testDetachTimesOut();
 	void testDetachTimesOutWithFile();
 	void testDetachAfterFailedSend();
+	void testMaxReadsPerEvent();
 	void testHoldBufferWithKeptOutput();
 	void testSmallSendsWhileKept();
 	void testLargeSendWhileKept();
