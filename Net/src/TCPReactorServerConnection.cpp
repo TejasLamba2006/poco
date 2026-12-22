@@ -150,6 +150,8 @@ void TCPReactorServerConnection::removeObserver(void (TCPReactorServerConnection
 
 void TCPReactorServerConnection::initialize()
 {
+	// handleClose() waits for this lock and then removes all observers.
+	std::lock_guard<std::mutex> lock(_bufferMutex);
 	// ShutdownNotification is dispatched when the reactor stops; without it
 	// the connection (and its socket) outlives the reactor's run loop.
 	addObserver(&TCPReactorServerConnection::onShutdown);
@@ -157,10 +159,6 @@ void TCPReactorServerConnection::initialize()
 	// dispatch is dropped by the NotificationCenter, so socket errors would
 	// surface only when a later read fails.
 	addObserver(&TCPReactorServerConnection::onError);
-	// Readable must come last: this may run on the acceptor's thread while
-	// the reactor polls, and once the socket is readable an immediately
-	// disconnecting client could run handleClose() on the reactor thread
-	// before registration completes, leaving a half-registered connection.
 	addObserver(&TCPReactorServerConnection::onRead);
 }
 
@@ -480,7 +478,7 @@ void TCPReactorServerConnection::handleClose()
 {
 	if (_closed.exchange(true)) return;
 	{
-		// Waits for a read of the reactor thread.
+		// Waits for initialize() and for a read of the reactor thread.
 		std::lock_guard<std::mutex> lock(_bufferMutex);
 	}
 	// Only the reactor thread keeps output; other threads find the queue empty.
