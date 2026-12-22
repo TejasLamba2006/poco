@@ -615,6 +615,18 @@ members are removed. The breaking changes below say what to write instead.
   - GH #5760 <*clear()*> of <*Poco::NotificationQueue*>, <*PriorityNotificationQueue*> and
     <*TimedNotificationQueue*> releases the notifications after it unlocks the queue; a destructor
     of a notification that used the queue deadlocked.
+  - GH #5378 <*Poco::Net::SocketImpl::peerAddress()*> on macOS throws <*NetException*>, as on
+    Linux, not <*InvalidArgumentException*>, for a socket that has been shut down.
+  - GH #5378 <*Poco::Net::SocketImpl::shutdown()*> on macOS ends a send of another thread also
+    after the peer has shut down its sending side.
+  - GH #5378 <*Poco::Net::PollSet*> on Windows reports a connection reset by the peer as
+    <*POLL_ERROR*>, as on Linux: <*SocketReactor*> sends an <*ErrorNotification*>,
+    <*SocketProactor*> completes the pending operations with <*ECONNRESET*>, and
+    <*Socket::select()*> returns the socket in the except list.
+  - GH #5378 <*Poco::Net::SocketProactor*> passes the error of a connection to a pending receive
+    and a pending send; the second one completed without an error code.
+  - GH #5378 <*Poco::Net::PollSet*> with <*poll()*> on macOS no longer reports a connection as
+    <*POLL_ERROR*> when only one direction has been shut down.
   - GH #5450 <*Poco::XML::SAXParser*>, <*DOMParser*>: when a content handler throws, the events
     Expat still delivers for the current token (the end tag of an empty element and its namespace
     undeclarations) are no longer forwarded to the handlers. Since 1.15.4 the exception is stored
