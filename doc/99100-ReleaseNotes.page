@@ -243,6 +243,10 @@ members are removed. The breaking changes below say what to write instead.
     class documentation.
   - GH #5378 <*Net*>: <*TCPReactorServerConnection*> lends its buffer to another thread with
     <*holdBuffer()*> and <*appendReceivedOrRelease()*>.
+  - GH #5378 <*Net*>: <*TCPReactorServerConnection*> has <*send()*> and <*sendFile()*>. On a
+    non-blocking socket neither waits. While output is kept, <*send()*> refuses data that would
+    exceed the maximum pending output size; <*waitForOutputSpace()*> waits until it fits. While
+    nothing is kept, <*send()*> takes data of any size. Neither function is for a TLS connection.
   - GH #5378 <*Net*>: <*SocketImpl::sendFile()*> on a non-blocking socket sends what the socket
     takes and returns without waiting. A non-blocking secure socket still throws a
     <*NetException*>.
@@ -585,6 +589,8 @@ members are removed. The breaking changes below say what to write instead.
   - GH #5760 <*Poco::Net::HTTPObserver*> has no mutex: a center that calls an observer from several
     threads, with <*DispatchMode::PARALLEL*> or from several posting threads, calls its handler and
     matcher concurrently. The protected function <*mutex()*> is removed.
+  - GH #5378 <*Poco::Net::TCPReactorServerConnection::handleClose()*> resets a connection that
+    ends after its response or a failed send when it discards kept output.
   - GH #5378 <*Poco::Net::HTTPServer::stopAll()*> stops only the connections of its own server,
     also when servers share an <*HTTPRequestHandlerFactory*>: call it for each server. The
     connections of an <*HTTPServer*> ignore a <*serverStopped*> event from another sender.
@@ -630,6 +636,11 @@ members are removed. The breaking changes below say what to write instead.
     Linux, not <*InvalidArgumentException*>, for a socket that has been shut down.
   - GH #5378 <*Poco::Net::SocketImpl::shutdown()*> on macOS ends a send of another thread also
     after the peer has shut down its sending side.
+  - GH #5378 <*Poco::Net::TCPReactorServerConnection*> logs a connection that the peer has left
+    (<*ENOTCONN*>, <*EPIPE*>) at debug level, not as an error. An error of a request or response
+    that closes the connection is logged too, and the text at error level is
+    <*connection closed: ...*>, without <*on error*>, or <*receive callback failed, ...*> when the
+    kept output is still sent.
   - GH #5378 <*Poco::Net::SocketImpl::sendFile()*> on a blocking socket throws
     <*TimeoutException*> when the send timeout ends, as <*sendBytes()*> does, not
     <*IOException*>. On Windows the send timeout ends it only for a secure socket.
