@@ -134,6 +134,11 @@ public:
 	void testInputTimeoutWhileConnectionsArrive();
 	void testAcceptorDestroyedInCloseCallback();
 	void testCloseAfterResponseTimeLimit();
+	void testExceptionEndsConnectionAfterResponse();
+	void testExceptionClosesConnectionAtOnce();
+	void testExceptionAfterEndOfInputWithKeptOutput();
+	void testCallbackThrowsAfterPassingBufferOn();
+	void testHolderFailsWhileCallbackThrows();
 
 	void setUp() override;
 	void tearDown() override;
