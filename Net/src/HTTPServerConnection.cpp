@@ -18,14 +18,20 @@
 #include "Poco/Net/HTTPServerResponseImpl.h"
 #include "Poco/Net/HTTPRequestHandler.h"
 #include "Poco/Net/HTTPRequestHandlerFactory.h"
+#include "Poco/Net/HTTPStream.h"
+#include "Poco/Net/HTTPFixedLengthStream.h"
+#include "Poco/Net/HTTPChunkedStream.h"
 #include "Poco/Net/NetException.h"
 #include "Poco/Exception.h"
 #include "Poco/NumberFormatter.h"
 #include "Poco/Timestamp.h"
+#include "Poco/Timespan.h"
 #include "Poco/Clock.h"
 #include "Poco/Delegate.h"
 #include "SocketWait.h"
+#include <chrono>
 #include <istream>
+#include <limits>
 #include <memory>
 #include <optional>
 
@@ -38,8 +44,10 @@ namespace Poco::Net {
 
 namespace
 {
-	// A larger unread remainder closes the connection instead of being read.
+	// A larger unread remainder ends the connection.
 	constexpr std::streamsize MAX_DRAIN_SIZE = 65536;
+
+	constexpr std::chrono::seconds DISCARD_TIMEOUT {2};
 
 	// Bytes of the request body left unread would be parsed as the next request,
 	// so the connection can only be kept alive once the body is read to its end.
@@ -60,6 +68,18 @@ namespace
 			return false;
 		}
 	}
+
+
+	// Returns true if no more of the body has to be received. Skips the rest of a
+	// fixed-length body that is buffered; does not read from the socket.
+	[[nodiscard]] bool bodyRead(std::istream& body)
+	{
+		const auto* pChunked = dynamic_cast<HTTPChunkedStreamBuf*>(body.rdbuf());
+		if (pChunked != nullptr) return pChunked->isComplete();
+		auto* pFixed = dynamic_cast<HTTPFixedLengthStreamBuf*>(body.rdbuf());
+		return pFixed != nullptr && pFixed->skipBuffered();
+	}
+
 
 	// Rethrows the network exception of the session if there is one, else the exception being handled.
 	[[noreturn]] void rethrowException(const HTTPServerSession& session)
@@ -101,8 +121,23 @@ HTTPServerConnection::~HTTPServerConnection()
 
 void HTTPServerConnection::run()
 {
-	std::string server = _pParams->getSoftwareVersion();
 	HTTPServerSession session(socket(), _pParams);
+	try
+	{
+		handleRequests(session);
+	}
+	catch (...)
+	{
+		discardInput(session);
+		throw;
+	}
+	discardInput(session);
+}
+
+
+void HTTPServerConnection::handleRequests(HTTPServerSession& session)
+{
+	std::string server = _pParams->getSoftwareVersion();
 	while (!_stopped)
 	{
 		try
@@ -144,7 +179,9 @@ void HTTPServerConnection::run()
 
 						pHandler->handleRequest(request, *response);
 						// A handler may have taken or closed the socket of the session.
-						bool keepAlive = keepAliveAllowed && response->getKeepAlive() && session.connected();
+						// After a 101 the client no longer sends HTTP requests.
+						bool keepAlive = keepAliveAllowed && response->getKeepAlive() && session.connected() &&
+							response->getStatus() != HTTPResponse::HTTP_SWITCHING_PROTOCOLS;
 						// Destroying the response sends its buffered rest before the drain waits for the body.
 						response.reset();
 						if (keepAlive)
@@ -160,9 +197,11 @@ void HTTPServerConnection::run()
 						session.setKeepAlive(keepAlive && session.networkException() == nullptr);
 					}
 					else sendErrorResponse(session, HTTPResponse::HTTP_NOT_IMPLEMENTED);
+					if (!session.getKeepAlive()) _inputLeft = !bodyRead(request.stream());
 				}
-				catch (Poco::Exception&)
+				catch (...)
 				{
+					_inputLeft = !bodyRead(request.stream());
 					if (response.has_value() && !response->sent() && session.connected())
 					{
 						try
@@ -186,12 +225,38 @@ void HTTPServerConnection::run()
 		{
 			// Only a request that cannot be read gets 400; the inner catch responds to one that was read.
 			if (requestRead) rethrowException(session);
-			else sendErrorResponse(session, HTTPResponse::HTTP_BAD_REQUEST);
+			_inputLeft = true;
+			sendErrorResponse(session, HTTPResponse::HTTP_BAD_REQUEST);
 		}
 		catch (Poco::Exception&)
 		{
 			rethrowException(session);
 		}
+	}
+}
+
+
+void HTTPServerConnection::discardInput(HTTPServerSession& session) noexcept
+{
+	try
+	{
+		if (_stopped || !session.connected() || session.socket().secure()) return;
+		if (!_inputLeft && session.buffered() == 0 && session.socket().available() == 0) return;
+		// A close with unread input resets the connection, which can destroy the last response.
+		try
+		{
+			session.shutdownSend();
+		}
+		catch (Poco::Exception&)
+		{
+			// The sending side can be shut down already.
+		}
+		session.setReadDeadline(Poco::Clock() + Poco::Timespan(DISCARD_TIMEOUT).totalMicroseconds());
+		HTTPInputStream(session).ignore(std::numeric_limits<std::streamsize>::max());
+	}
+	catch (...)
+	{
+		// The connection closes, with or without the rest of the input.
 	}
 }
 

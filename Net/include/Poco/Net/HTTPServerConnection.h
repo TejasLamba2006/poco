@@ -56,6 +56,12 @@ protected:
 	void onServerStopped(const bool& abortCurrent);
 
 private:
+	void handleRequests(HTTPServerSession& session);
+	void discardInput(HTTPServerSession& session) noexcept;
+		/// Shuts down the sending side and discards what the client still sends,
+		/// until it closes, for at most 2 s. Does nothing if no input is outstanding,
+		/// for a TLS connection, if the server stops and if a handler has taken the socket.
+
 	void onFactoryServerStopped(const void* pSender, const bool& abortCurrent);
 
 	HTTPServerParams::Ptr          _pParams;
@@ -63,6 +69,7 @@ private:
 	const HTTPServer*              _pServer;
 	std::atomic<bool> _stopped;
 	Poco::FastMutex _mutex;
+	bool _inputLeft {false}; /// the last request was not read to its end
 };
 
 
