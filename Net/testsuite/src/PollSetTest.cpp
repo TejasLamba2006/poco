@@ -23,6 +23,7 @@
 #include "Poco/Event.h"
 #include <algorithm>
 #include <atomic>
+#include <barrier>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -832,6 +833,62 @@ void PollSetTest::testUpdateWhilePolling()
 }
 
 
+void PollSetTest::testRemoveWhileUpdated()
+{
+	static constexpr int ROUNDS = 20000;
+
+	ServerSocket ss(SocketAddress("127.0.0.1", 0));
+	StreamSocket sock(ss.address());
+	PollSet ps;
+	std::barrier sync(2);
+	std::atomic<bool> stop{false};
+	Thread reader;
+	// Contends for the lock of the set, so that the changes meet between their steps.
+	reader.startFunc([&ps, &sock, &stop]
+	{
+		while (!stop)
+		{
+			static_cast<void>(ps.has(sock));
+			Thread::yield();
+		}
+	});
+	Thread updater;
+	updater.startFunc([&ps, &sock, &sync]
+	{
+		for (int i = 0; i < ROUNDS; ++i)
+		{
+			sync.arrive_and_wait();
+			try
+			{
+				ps.update(sock, PollSet::POLL_WRITE);
+			}
+			catch (const Poco::Exception&)
+			{
+				// Removed before the update.
+			}
+			sync.arrive_and_wait();
+		}
+	});
+	int leftInSet = 0;
+	for (int i = 0; i < ROUNDS; ++i)
+	{
+		ps.add(sock, PollSet::POLL_READ);
+		sync.arrive_and_wait();
+		ps.remove(sock);
+		sync.arrive_and_wait();
+		if (ps.has(sock))
+		{
+			++leftInSet;
+			ps.remove(sock);
+		}
+	}
+	updater.join();
+	stop = true;
+	reader.join();
+	assertEqual (0, leftInSet);
+}
+
+
 void PollSetTest::testUpdateBeforePoll()
 {
 	ServerSocket server(SocketAddress("127.0.0.1", 0));
@@ -1569,6 +1626,7 @@ CppUnit::Test* PollSetTest::suite()
 	CppUnit_addTest(pSuite, PollSetTest, testHas);
 	CppUnit_addTest(pSuite, PollSetTest, testRemoveClosedSocket);
 	CppUnit_addTest(pSuite, PollSetTest, testUpdateWhilePolling);
+	CppUnit_addTest(pSuite, PollSetTest, testRemoveWhileUpdated);
 	CppUnit_addTest(pSuite, PollSetTest, testUpdateBeforePoll);
 	CppUnit_addTest(pSuite, PollSetTest, testUpdateNotInSet);
 	CppUnit_addTest(pSuite, PollSetTest, testReplacedSocketGetsNoEventOfPredecessor);

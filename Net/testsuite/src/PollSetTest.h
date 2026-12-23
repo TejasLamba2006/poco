@@ -44,6 +44,7 @@ public:
 	void testHas();
 	void testRemoveClosedSocket();
 	void testUpdateWhilePolling();
+	void testRemoveWhileUpdated();
 	void testUpdateBeforePoll();
 	void testUpdateNotInSet();
 	void testReplacedSocketGetsNoEventOfPredecessor();

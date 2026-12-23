@@ -15,6 +15,7 @@
 #include "Poco/Net/PollSet.h"
 #include "Poco/Net/SocketImpl.h"
 #include "Poco/IOLock.h"
+#include "Poco/Mutex.h"
 #include "Poco/Timespan.h"
 #include <sys/event.h>
 #include <fcntl.h>
@@ -107,6 +108,8 @@ private:
 	[[nodiscard]] static FilterChanges deleteChanges(poco_socket_t fd);
 		/// Returns the changes that delete both filters of the descriptor.
 
+	// Held while the kernel queue and _sockets are changed together.
+	Poco::FastMutex            _changeMutex;
 	PollSetSockets             _sockets;
 	std::vector<struct kevent> _events;
 	const int                  _kqueue;
@@ -138,6 +141,7 @@ PollSetImpl::~PollSetImpl()
 
 void PollSetImpl::add(const Socket& socket, int mode)
 {
+	Poco::FastMutex::ScopedLock lock(_changeMutex);
 	SocketImpl* pImpl = socket.impl();
 	const poco_socket_t fd = pImpl->sockfd();
 	const std::optional<int> oldMode = _sockets.mode(pImpl);
@@ -161,6 +165,7 @@ void PollSetImpl::add(const Socket& socket, int mode)
 
 void PollSetImpl::update(const Socket& socket, int mode)
 {
+	Poco::FastMutex::ScopedLock lock(_changeMutex);
 	SocketImpl* pImpl = socket.impl();
 	const std::optional<int> oldMode = _sockets.mode(pImpl);
 	// As in the epoll implementation, where epoll_ctl() fails with ENOENT.
@@ -184,6 +189,7 @@ void PollSetImpl::update(const Socket& socket, int mode)
 
 void PollSetImpl::remove(const Socket& socket)
 {
+	Poco::FastMutex::ScopedLock lock(_changeMutex);
 	const SocketImpl* pImpl = socket.impl();
 	const poco_socket_t fd = pImpl->sockfd();
 	if (fd != POCO_INVALID_SOCKET)
@@ -217,8 +223,11 @@ std::size_t PollSetImpl::size() const
 
 void PollSetImpl::clear()
 {
+	// Destroyed after the lock is released: the last reference closes a socket.
+	std::vector<Socket> removed;
+	Poco::FastMutex::ScopedLock lock(_changeMutex);
 	// The removed sockets keep their descriptors open until their filters are deleted.
-	const std::vector<Socket> removed = _sockets.clear();
+	removed = _sockets.clear();
 	std::vector<struct kevent> changes;
 	changes.reserve(FILTER_COUNT*removed.size());
 	for (const Socket& socket: removed)
