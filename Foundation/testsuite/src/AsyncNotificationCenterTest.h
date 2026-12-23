@@ -120,6 +120,9 @@ public:
 	void testBacklogCountsAsyncObserverQueue();
 		/// Tests that backlog() counts the queue of an AsyncObserver
 
+	void testObserversRemovedBeforeMembers();
+		/// Tests that the destructor removes the observers before the members are destroyed
+
 	void testObserverRemovedWhileHandled();
 		/// Tests that an observer removed during its handler gets no further call and is released
 
@@ -149,6 +152,24 @@ public:
 
 	void testObserverStatus();
 		/// Tests that observerStatus() reports the pending and running notifications of each observer
+
+	void testLongBacklogLetsOtherObserversTurn();
+		/// Tests that an observer with many pending notifications does not hold the worker until all are handled
+
+	void testBacklogCountsTakenNotifications();
+		/// Tests that backlog() and observerStatus() count the notifications that a worker has taken
+
+	void testNotificationReleasedAfterItsCall();
+		/// Tests that a worker releases each notification after its call, not with the last one it has taken
+
+	void testObserverRemovedDuringBatch();
+		/// Tests that a removed observer gets no further call for the notifications that its worker has taken
+
+	void testObserverRemovedByNotificationDestructor();
+		/// Tests that an observer which the destructor of a notification removes gets no further call
+
+	void testStopDiscardsTakenNotifications();
+		/// Tests that stop() discards the notifications that a worker has taken
 
 	void setUp() override;
 	void tearDown() override;

@@ -101,6 +101,57 @@ private:
 };
 
 
+class DisableObserver: public Poco::AbstractObserver
+	/// Records the calls of disable() and whether the center was an
+	/// AsyncNotificationCenter during the last one.
+{
+public:
+	struct Record
+	{
+		int calls {0};
+		bool asyncCenter {false};
+	};
+
+	DisableObserver() = delete;
+
+	DisableObserver(NotificationCenter& center, Record& record):
+		_center(center),
+		_record(record)
+	{
+	}
+
+	void notify(Notification*) const override
+	{
+	}
+
+	[[nodiscard]] bool equals(const Poco::AbstractObserver& observer) const override
+	{
+		const auto* pObserver = dynamic_cast<const DisableObserver*>(&observer);
+		return pObserver != nullptr && &pObserver->_record == &_record;
+	}
+
+	[[nodiscard]] bool accepts(const Notification::Ptr&) const override
+	{
+		return false;
+	}
+
+	[[nodiscard]] Poco::AbstractObserver* clone() const override
+	{
+		return new DisableObserver(*this);
+	}
+
+	void disable() override
+	{
+		++_record.calls;
+		_record.asyncCenter = dynamic_cast<AsyncNotificationCenter*>(&_center) != nullptr;
+	}
+
+private:
+	NotificationCenter& _center;
+	Record& _record;
+};
+
+
 template <class N>
 class FunctionObserver: public Poco::AbstractObserver
 	/// Calls a function for every notification of type N. disable() has no effect,
@@ -242,6 +293,35 @@ private:
 [[noreturn]] void throwOnSlowHandler(const void* /*pSender*/, const AsyncNotificationCenter::HandlerEvent& /*event*/)
 {
 	throw Poco::RuntimeException("Test exception from slow handler delegate");
+}
+
+
+void postWhileWorkerHeld(AsyncNotificationCenter& center, const std::function<void()>& post)
+	/// Calls post while a handler holds the only worker of the center. The worker
+	/// then finds everything that post has posted.
+{
+	class HoldNotification: public Notification
+	{
+	};
+
+	struct Events
+	{
+		Poco::Event held {Poco::Event::EVENT_MANUALRESET};
+		Poco::Event release {Poco::Event::EVENT_MANUALRESET};
+	};
+
+	// The handler can return after this function.
+	const auto pEvents = std::make_shared<Events>();
+	const FunctionObserver<HoldNotification> observer([pEvents](const AutoPtr<HoldNotification>&) {
+		pEvents->held.set();
+		pEvents->release.wait();
+	});
+	center.addObserver(observer);
+	GateGuard releaseGuard(pEvents->release);
+	center.postNotification(new HoldNotification);
+	pEvents->held.wait(5000);
+	center.removeObserver(observer);
+	post();
 }
 
 
@@ -1016,19 +1096,29 @@ void AsyncNotificationCenterTest::testNotificationReleasedBeforeWait()
 void AsyncNotificationCenterTest::testBacklogDrained()
 {
 	constexpr int ROUND_COUNT = 50;
-	for (const int notificationCount: {1, 50})
+	constexpr int WORKER_COUNT = 2;
+
+	struct Case
 	{
-		for (int i = 0; i < ROUND_COUNT; ++i)
+		AsyncMode mode;
+		int notificationCount;
+		int rounds;
+	};
+	static constexpr Case CASES[] = {
+		{AsyncMode::ENQUEUE, 1, ROUND_COUNT}, {AsyncMode::ENQUEUE, 50, ROUND_COUNT}, {AsyncMode::NOTIFY, 5, 10*ROUND_COUNT}};
+	for (const Case& testCase: CASES)
+	{
+		for (int i = 0; i < testCase.rounds; ++i)
 		{
 			std::atomic<int> calls {0};
 			FunctionObserver<Notification> observer([&](const AutoPtr<Notification>&) { ++calls; });
-			AsyncNotificationCenter nc(AsyncMode::ENQUEUE);
+			AsyncNotificationCenter nc(testCase.mode, WORKER_COUNT, AsyncNotificationCenter::DispatchMode::PARALLEL);
 			nc.addObserver(observer);
-			for (int j = 0; j < notificationCount; ++j)
+			for (int j = 0; j < testCase.notificationCount; ++j)
 				nc.postNotification(new Notification);
 			assertTrue(waitForCondition([&]{ return nc.backlog() == 0; }, 5000, 0));
 			nc.stop();
-			assertEqual(notificationCount, calls.load());
+			assertEqual(testCase.notificationCount, calls.load());
 		}
 	}
 }
@@ -1052,6 +1142,20 @@ void AsyncNotificationCenterTest::testBacklogCountsAsyncObserverQueue()
 	gate.set();
 	assertTrue(waitForCondition([&]{ return target.calls() == NOTIFICATION_COUNT; }, 5000));
 	assertTrue(waitForCondition([&]{ return nc.backlog() == 0; }, 5000));
+}
+
+
+void AsyncNotificationCenterTest::testObserversRemovedBeforeMembers()
+{
+	DisableObserver::Record record;
+	{
+		AsyncNotificationCenter nc;
+		nc.addObserver(DisableObserver(nc, record));
+	}
+
+	assertEqual (1, record.calls);
+	// The dynamic type shows which destructor removes the observers.
+	assertTrue (record.asyncCenter);
 }
 
 
@@ -1347,6 +1451,203 @@ void AsyncNotificationCenterTest::testObserverStatus()
 	const auto released = statusOf("blocked observer");
 	assertEqual("blocked observer", released.name);
 	assertEqual(0, released.pending);
+}
+
+
+void AsyncNotificationCenterTest::testLongBacklogLetsOtherObserversTurn()
+{
+	constexpr int NOTIFICATION_COUNT = 100;
+	std::atomic<int> calls {0};
+	std::atomic<int> callsBeforeOther {-1};
+	FunctionObserver<NumberedNotification> observer([&](const AutoPtr<NumberedNotification>&) {
+		++calls;
+	});
+	FunctionObserver<TestNotification> otherObserver([&](const AutoPtr<TestNotification>&) {
+		callsBeforeOther = calls.load();
+	});
+
+	AsyncNotificationCenter nc(AsyncMode::NOTIFY, 1);
+	nc.addObserver(observer);
+	nc.addObserver(otherObserver);
+
+	postWhileWorkerHeld(nc, [&] {
+		for (int i = 1; i <= NOTIFICATION_COUNT; ++i)
+			nc.postNotification(new NumberedNotification(i));
+		nc.postNotification(new TestNotification);
+	});
+
+	assertTrue(waitForCondition([&]{ return calls == NOTIFICATION_COUNT && callsBeforeOther >= 0; }, 5000));
+	assertTrue(callsBeforeOther > 1);
+	assertTrue(callsBeforeOther < NOTIFICATION_COUNT);
+}
+
+
+void AsyncNotificationCenterTest::testBacklogCountsTakenNotifications()
+{
+	constexpr int NOTIFICATION_COUNT = 5;
+	std::vector<int> backlogs;
+	std::vector<AsyncNotificationCenter::ObserverStatus> statuses;
+	std::atomic<int> calls {0};
+	AsyncNotificationCenter nc(AsyncMode::NOTIFY, 1);
+	FunctionObserver<NumberedNotification> observer([&](const AutoPtr<NumberedNotification>&) {
+		backlogs.push_back(nc.backlog());
+		statuses.push_back(nc.observerStatus().at(0));
+		++calls;
+	});
+	nc.addObserver(observer);
+
+	postWhileWorkerHeld(nc, [&] {
+		for (int i = 1; i <= NOTIFICATION_COUNT; ++i)
+			nc.postNotification(new NumberedNotification(i));
+	});
+
+	assertTrue(waitForCondition([&]{ return calls == NOTIFICATION_COUNT; }, 5000));
+	for (int i = 0; i < NOTIFICATION_COUNT; ++i)
+	{
+		const int expected = NOTIFICATION_COUNT - 1 - i;
+		assertEqual(expected, backlogs[i]);
+		assertEqual(expected, statuses[i].pending);
+		assertEqual(1, statuses[i].running);
+	}
+}
+
+
+void AsyncNotificationCenterTest::testNotificationReleasedAfterItsCall()
+{
+	constexpr int NOTIFICATION_COUNT = 5;
+	Poco::Event gate(Poco::Event::EVENT_MANUALRESET);
+	std::atomic<int> calls {0};
+	std::atomic<int> destructions {0};
+	FunctionObserver<NumberedNotification> observer([&](const AutoPtr<NumberedNotification>&) {
+		if (++calls == 3) gate.wait();
+	});
+
+	AsyncNotificationCenter nc(AsyncMode::NOTIFY, 1);
+	GateGuard gateGuard(gate);
+	nc.addObserver(observer);
+
+	postWhileWorkerHeld(nc, [&] {
+		for (int i = 1; i <= NOTIFICATION_COUNT; ++i)
+			nc.postNotification(new NumberedNotification(i, &destructions));
+	});
+
+	assertTrue(waitForCondition([&]{ return calls == 3; }, 5000));
+	assertEqual(2, destructions.load());
+}
+
+
+void AsyncNotificationCenterTest::testObserverRemovedDuringBatch()
+{
+	constexpr int NOTIFICATION_COUNT = 5;
+	Poco::Event gate(Poco::Event::EVENT_MANUALRESET);
+	std::atomic<int> calls {0};
+	std::atomic<int> destructions {0};
+	FunctionObserver<NumberedNotification> observer([&](const AutoPtr<NumberedNotification>&) {
+		++calls;
+		gate.wait();
+	});
+
+	AsyncNotificationCenter nc(AsyncMode::NOTIFY, 1);
+	GateGuard gateGuard(gate);
+	nc.addObserver(observer);
+
+	postWhileWorkerHeld(nc, [&] {
+		for (int i = 1; i <= NOTIFICATION_COUNT; ++i)
+			nc.postNotification(new NumberedNotification(i, &destructions));
+	});
+	assertTrue(waitForCondition([&]{ return calls == 1; }, 5000));
+
+	nc.removeObserver(observer);
+	gate.set();
+	assertTrue(waitForCondition([&]{ return destructions == NOTIFICATION_COUNT; }, 5000));
+	assertEqual(1, calls.load());
+}
+
+
+void AsyncNotificationCenterTest::testObserverRemovedByNotificationDestructor()
+{
+	class EndNotification: public Notification
+		/// Calls a function when it is destroyed.
+	{
+	public:
+		explicit EndNotification(std::function<void()> atEnd):
+			_atEnd(std::move(atEnd))
+		{
+		}
+
+		~EndNotification() override
+		{
+			_atEnd();
+		}
+
+	private:
+		std::function<void()> _atEnd;
+	};
+
+	// The first notification of a batch removes the observer, then the last one.
+	for (const int removing: {1, 2})
+	{
+		std::atomic<int> calls {0};
+		std::atomic<int> destructions {0};
+		FunctionObserver<EndNotification> observer([&](const AutoPtr<EndNotification>&) {
+			++calls;
+		});
+
+		AsyncNotificationCenter nc(AsyncMode::NOTIFY, 1);
+		nc.addObserver(observer);
+
+		postWhileWorkerHeld(nc, [&] {
+			for (const int number: {1, 2})
+			{
+				nc.postNotification(new EndNotification([&, number] {
+					if (number == removing) nc.removeObserver(observer);
+					++destructions;
+				}));
+			}
+		});
+
+		assertTrue(waitForCondition([&]{ return destructions == 2; }, 5000));
+		assertEqual(removing, calls.load());
+	}
+}
+
+
+void AsyncNotificationCenterTest::testStopDiscardsTakenNotifications()
+{
+	constexpr int NOTIFICATION_COUNT = 5;
+	Poco::Event gate(Poco::Event::EVENT_MANUALRESET);
+	std::atomic<int> calls {0};
+	std::atomic<int> destructions {0};
+	FunctionObserver<NumberedNotification> observer([&](const AutoPtr<NumberedNotification>&) {
+		++calls;
+		gate.wait();
+	});
+
+	AsyncNotificationCenter nc(AsyncMode::NOTIFY, 1);
+	Poco::Thread stopThread;
+	JoinGuard joinGuard(stopThread);
+	GateGuard gateGuard(gate);
+	nc.addObserver(observer);
+
+	postWhileWorkerHeld(nc, [&] {
+		for (int i = 1; i <= NOTIFICATION_COUNT; ++i)
+			nc.postNotification(new NumberedNotification(i, &destructions));
+	});
+	assertTrue(waitForCondition([&]{ return calls == 1; }, 5000));
+
+	stopThread.startFunc([&nc] { nc.stop(); });
+	// A center that is stopping ignores a post.
+	assertTrue(waitForCondition([&]{
+		const int before = nc.backlog();
+		nc.postNotification(new NumberedNotification(0));
+		return nc.backlog() == before;
+	}, 5000));
+
+	gate.set();
+	assertTrue(stopThread.tryJoin(10000));
+	assertEqual(1, calls.load());
+	assertEqual(0, nc.backlog());
+	assertEqual(NOTIFICATION_COUNT, destructions.load());
 }
 
 
@@ -1817,6 +2118,7 @@ CppUnit::Test* AsyncNotificationCenterTest::suite()
 	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testNotificationReleasedBeforeWait);
 	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testBacklogDrained);
 	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testBacklogCountsAsyncObserverQueue);
+	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testObserversRemovedBeforeMembers);
 	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testObserverRemovedWhileHandled);
 	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testWorkersArePocoThreads);
 	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testPostAfterStopIgnored);
@@ -1827,6 +2129,12 @@ CppUnit::Test* AsyncNotificationCenterTest::suite()
 	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testObserverName);
 	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testSlowHandlerEvent);
 	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testObserverStatus);
+	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testLongBacklogLetsOtherObserversTurn);
+	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testBacklogCountsTakenNotifications);
+	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testNotificationReleasedAfterItsCall);
+	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testObserverRemovedDuringBatch);
+	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testObserverRemovedByNotificationDestructor);
+	CppUnit_addTest(pSuite, AsyncNotificationCenterTest, testStopDiscardsTakenNotifications);
 
 	return pSuite;
 }
