@@ -134,7 +134,7 @@ public:
 		/// See HTTPReactorServer for the sends that it does not end.
 		///
 		/// On a non-blocking connection, a non-zero send timeout also closes the
-		/// connection when its kept output makes no progress for that time.
+		/// connection when it waits that long for the socket to take output.
 		///
 		/// Zero (the default) preserves the historical no-timeout behavior.
 		/// HTTPReactorServer then uses HTTPServerParams::getTimeout().

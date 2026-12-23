@@ -16,6 +16,7 @@
 
 #include "Poco/Net/Net.h"
 #include "Poco/Net/TCPServerParams.h"
+#include "Poco/Exception.h"
 #include "CppUnit/TestCase.h"
 
 
@@ -31,6 +32,7 @@ public:
 	void testReadsHeldData();
 	void testDataBeforeErrorIsDelivered();
 	void testCloseCallbackOnce();
+	void testCloseCallbackThrows();
 	void testCallbackCloses();
 	void testNoDelay();
 	void testCloseAfterResponseDiscardsUntilClose();
@@ -72,6 +74,23 @@ public:
 	void testDetachTimesOutWithFile();
 	void testDetachAfterFailedSend();
 	void testMaxReadsPerEvent();
+	void testContinuesInParts();
+	void testEndOfInputWhileContinuing();
+	void testStalledWhileContinuing();
+	void testStalledWhileContinuingWithOutputWatch();
+	void testQueueEmptiedBySend();
+	void testReadsWhileContinuing();
+	void testEndOfInputWhileHeld();
+	void testOutputSentCallback();
+	void testOutputSentCallbackSendsStream();
+	void testOutputSentCallbackNotAfterResponse();
+	void testOutputSentCallbackBeforeSuspendedInput();
+	void testOutputSentCallbackAtEndOfInput();
+	void testOutputSentCallbackCloses();
+	void testOutputSentCallbackNotAfterFailedSend();
+	void testOutputSentCallbackThrows();
+	void testOutputSentCallbackAfterHold();
+	void testStalledBeforeOutputSentCallback();
 	void testHoldBufferWithKeptOutput();
 	void testSmallSendsWhileKept();
 	void testLargeSendWhileKept();
@@ -86,6 +105,11 @@ public:
 	void testCallbackExceptionSendsKeptOutput();
 	void testReceiveErrorDiscardsKeptOutput();
 	void testCallbackExceptionAfterFailedSend();
+	void testCallbackTimeoutIsLoggedAsError();
+	void testCallbackResetIsLoggedAsError();
+	void testCallbackThrowsAfterClose();
+	void testAddressQueryAfterResetIsNoError();
+	void testCallbackThrowsOnError();
 	void testSuspendedCallbackException();
 	void testSuspendAfterEndOfInputCloses();
 	void testHandleCloseResetsAfterResponse();
@@ -122,6 +146,9 @@ private:
 	void detachSendsKeptOutput(std::size_t dataSize, std::size_t fileSize);
 		/// Checks that detach() sends the kept output, data and a file of the
 		/// given sizes, before the caller uses the socket.
+	void callbackExceptionIsLoggedAsError(const Poco::Exception& exc);
+		/// Checks that an exception of the receive callback, whose connection is
+		/// intact, is logged as an error.
 	void closesStalledOutputOnBusyReactor(bool workerReactors);
 		/// Checks that a connection whose kept output stalls is closed while
 		/// another connection of the same reactor keeps the reactor busy.
