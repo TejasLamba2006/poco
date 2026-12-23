@@ -77,7 +77,7 @@ public:
 	void testContinuesInParts();
 	void testEndOfInputWhileContinuing();
 	void testStalledWhileContinuing();
-	void testStalledWhileContinuingWithOutputWatch();
+	void testStalledWhileContinuingWithConnectionWatch();
 	void testQueueEmptiedBySend();
 	void testReadsWhileContinuing();
 	void testEndOfInputWhileHeld();
@@ -119,10 +119,21 @@ public:
 	void testStalledFileOutputClosedOnIdleReactor();
 	void testSlowProgressKeepsConnection();
 	void testOutputWithoutSendTimeoutDoesNotStall();
-	void testOutputWatchKeepsEntriesAfterDrain();
+	void testLaterSendTimeoutAppliesToNextOutput();
+	void testConnectionWatchKeepsEntriesAfterDrain();
+	void testAcceptorStopRemovesTimeoutHandler();
 	void testHeldReactorKeepsReadingConnection();
 	void testAcceptsDoNotHideStall();
 	void testAcceptorSetsOutputLimit();
+	void testInputTimeoutClosesIdleConnection();
+	void testInputTimeoutKeepsConnectionWithWaitingData();
+	void testInputTimeoutEndsSlowSender();
+	void testNegativeInputTimeoutSetsNoLimit();
+	void testInputTimeoutRunsFromEndOfKeptOutput();
+	void testInputTimeoutNotWhileSuspendedOrHeld();
+	void testInputTimeoutWhileConnectionsArrive();
+	void testAcceptorDestroyedInCloseCallback();
+	void testCloseAfterResponseTimeLimit();
 
 	void setUp() override;
 	void tearDown() override;
