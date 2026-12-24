@@ -6,6 +6,9 @@ Release 2.0.0 (unreleased)
 ==========================
 
 Breaking Changes:
+- GH #4876 On Unix, a System V semaphore used by Poco::NamedMutex remains available
+  after the creating process closes its handle, so other processes do not lose the mutex.
+
 
 - GH #5752 Poco::Dynamic::Var, Struct and Poco::Any: one set of rules for conversions,
   arithmetic, comparisons, element access, iteration and JSON; Poco::NumberParser and Var accept
